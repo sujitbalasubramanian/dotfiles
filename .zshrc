@@ -27,12 +27,19 @@ _comp_options+=(globdots)
 
 # Vi mode + cursor shape
 bindkey -v
+
 export KEYTIMEOUT=1
+
 bindkey -M menuselect 'h' vi-backward-char
 bindkey -M menuselect 'j' vi-down-line-or-history
 bindkey -M menuselect 'k' vi-up-line-or-history
 bindkey -M menuselect 'l' vi-forward-char
 bindkey -M menuselect '^?' backward-delete-char
+
+bindkey -M viins '^?' backward-delete-char
+bindkey -M viins '^H' backward-delete-char      
+bindkey -M viins '^W' backward-kill-word        
+bindkey -M viins '^U' backward-kill-line        
 
 function zle-keymap-select {
     case $KEYMAP in
@@ -61,7 +68,8 @@ alias ls='ls --color=auto' \
   vim='nvim' \
   vimdiff='nvim -d' \
   oil='nvim -c Oil' \
-  neogit='nvim -c Neogit'
+  neogit='nvim -c Neogit' \
+  dbui='nvim -c DBUI'
 
 # completion and activation
 command -v fzf &> /dev/null && source /usr/share/fzf/completion.zsh && source /usr/share/fzf/key-bindings.zsh || echo "fzf not found"

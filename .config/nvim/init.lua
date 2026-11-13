@@ -1,8 +1,8 @@
 local o = vim.opt
 local g = vim.g
 local km = vim.keymap.set
-
 local cache_path = os.getenv "XDG_CACHE_HOME" or vim.fn.stdpath "cache"
+local data_path = os.getenv "XDG_DATA_HOME" or vim.fn.stdpath "data"
 
 -- settings
 o.syntax = "on"
@@ -57,45 +57,237 @@ vim.api.nvim_create_autocmd("TextYankPost", {
   end,
 })
 
--- =========
--- PACKAGES
--- =========
+-- utils
+local function clean_packages()
+  local unused_plugins = {}
+
+  for _, plugin in ipairs(vim.pack.get()) do
+    if not plugin.active then
+      table.insert(unused_plugins, plugin.spec.name)
+    end
+  end
+
+  if #unused_plugins == 0 then
+    print "No unused plugins."
+    return
+  end
+
+  print "Unused plugins:"
+  print(table.concat(unused_plugins, "\n"))
+
+  if vim.fn.confirm("Remove unused plugins?", "&Yes\n&No", 2) == 1 then
+    vim.pack.del(unused_plugins)
+  end
+end
+
+local function update_packages()
+  clean_packages()
+  vim.pack.update()
+end
+
+km("n", "<leader>pc", clean_packages)
+km("n", "<leader>pu", update_packages)
+
+-- Third Party Plugins
 
 -- theme
 vim.pack.add {
   "https://github.com/ellisonleao/gruvbox.nvim",
 }
-
 require("gruvbox").setup()
-
 vim.cmd [[ colo gruvbox ]]
 
--- vimwiki for notes
+-- note taking
 vim.pack.add { "https://github.com/vimwiki/vimwiki" }
 vim.cmd [[ let g:vimwiki_list = [{'path': '~/Dropbox/Notes', 'syntax': 'markdown', 'ext': 'md'}] ]]
 
--- mini.nvim
+-- csvview
+vim.pack.add { "https://github.com/hat0uma/csvview.nvim" }
+require("csvview").setup {
+  parser = { comments = { "#", "//" } },
+  keymaps = {
+    textobject_field_inner = { "if", mode = { "o", "x" } },
+    textobject_field_outer = { "af", mode = { "o", "x" } },
+    jump_next_field_end = { "<Tab>", mode = { "n", "v" } },
+    jump_prev_field_end = { "<S-Tab>", mode = { "n", "v" } },
+    jump_next_row = { "<Enter>", mode = { "n", "v" } },
+    jump_prev_row = { "<S-Enter>", mode = { "n", "v" } },
+  },
+}
+
+-- syntax highlighting
 vim.pack.add {
-  "https://github.com/nvim-mini/mini.notify",
+  {
+    src = "https://github.com/nvim-treesitter/nvim-treesitter",
+    version = "main",
+  },
+}
+
+local ts = require "nvim-treesitter"
+ts.setup {}
+
+local installing = {}
+
+vim.api.nvim_create_autocmd("FileType", {
+  callback = function(args)
+    local buf = args.buf
+    local lang = vim.treesitter.language.get_lang(args.match)
+    if not lang then
+      return
+    end
+
+    -- highlight.disable: skip big files
+    local ok, stats = pcall(vim.uv.fs_stat, vim.api.nvim_buf_get_name(buf))
+    if ok and stats and stats.size > 100 * 1024 then
+      vim.notify(
+        "File larger than 100KB treesitter disabled for performance",
+        vim.log.levels.WARN,
+        { title = "Treesitter" }
+      )
+      return
+    end
+
+    local function start()
+      if not vim.api.nvim_buf_is_valid(buf) then
+        return
+      end
+      -- highlight.enable
+      if pcall(vim.treesitter.start, buf, lang) then
+        -- indent.enable
+        vim.bo[buf].indentexpr = "v:lua.require'nvim-treesitter'.indentexpr()"
+        -- additional_vim_regex_highlighting = { "markdown" }
+        if lang == "markdown" then
+          vim.bo[buf].syntax = "on"
+        end
+      end
+    end
+
+    local loaded_ok, loaded = pcall(vim.treesitter.language.add, lang)
+    if loaded_ok and loaded then
+      start()
+    elseif
+      not installing[lang] and vim.list_contains(ts.get_available(), lang)
+    then
+      installing[lang] = true
+      ts.install({ lang }):await(vim.schedule_wrap(function()
+        installing[lang] = nil
+        start()
+      end))
+    end
+  end,
+})
+
+-- snacks - Qol tools
+vim.pack.add { "https://github.com/folke/snacks.nvim" }
+
+local snacks = require "snacks"
+
+snacks.setup {
+  notifier = {
+    enabled = true,
+    timeout = 3000,
+  },
+  input = { enabled = true },
+  picker = {
+    enabled = true,
+    win = {
+      input = {
+        keys = {
+          ["<c-l>"] = { "opencode_send", mode = { "n", "i" } },
+        },
+      },
+      list = {
+        keys = {
+          ["<c-l>"] = { "opencode_send", mode = { "n", "i" } },
+        },
+      },
+    },
+    actions = {
+      opencode_send = function(picker)
+        local selected = picker:selected { fallback = true }
+        picker:close()
+
+        local items = vim.tbl_map(function(item)
+          if item.file then
+            local path = vim.fn.fnamemodify(item.file, ":.")
+            if item.pos then
+              return string.format("@%s:%d", path, item.pos[1])
+            end
+            return "@" .. path
+          end
+          return item.text
+        end, selected)
+
+        require("opencode").prompt(table.concat(items, " ") .. " ")
+      end,
+    },
+  },
+}
+
+local function find_todo()
+  snacks.picker.grep {
+    search = [[\b(TODO|FIXME|HACK|NOTE|BUG)\b]],
+    live = false,
+    args = { "--pcre2", "--ignore-case" },
+    title = "Todo Finder",
+    on_show = function(picker)
+      picker.input:set ""
+    end,
+  }
+end
+
+km("n", "<leader>ff", snacks.picker.files, { desc = "Find Files" })
+km("n", "<leader>fb", snacks.picker.buffers, { desc = "Find Buffer" })
+km("n", "<leader>fg", snacks.picker.git_files, { desc = "Git Files" })
+km("n", "<leader>fl", snacks.picker.grep_word, { desc = "Grep word" })
+km("n", "<leader>ft", find_todo, { desc = "Todo finder" })
+km(
+  { "n", "t" },
+  "<leader>tt",
+  snacks.terminal.toggle,
+  { desc = "Toggle terminal" }
+)
+km("n", "<leader>fh", snacks.picker.help, { desc = "Help Pages" })
+km("n", "<leader>fm", snacks.picker.man, { desc = "Man Pages" })
+
+-- essentials
+
+vim.pack.add {
+  "https://github.com/joosepalviste/nvim-ts-context-commentstring",
+  "https://github.com/windwp/nvim-autopairs",
+  "https://github.com/windwp/nvim-ts-autotag",
   "https://github.com/nvim-mini/mini.surround",
-  "https://github.com/nvim-mini/mini.diff",
   "https://github.com/nvim-mini/mini.icons",
 }
 
-require("mini.notify").setup()
-require("mini.surround").setup()
-require("mini.diff").setup()
+require("ts_context_commentstring").setup { enable_autocmd = false }
 
-km("n", "<leader>dv", MiniDiff.toggle_overlay, { desc = "Diffview toggle" })
+local get_option = vim.filetype.get_option
+vim.filetype.get_option = function(filetype, option)
+  return option == "commentstring"
+      and require("ts_context_commentstring.internal").calculate_commentstring()
+    or get_option(filetype, option)
+end
 
--- git integration
-vim.pack.add {
-  "https://github.com/NeogitOrg/neogit",
-  "https://github.com/nvim-lua/plenary.nvim",
-}
-km("n", "<leader>gg", "<cmd>Neogit<cr>", { desc = "Open Neogit UI" })
+require("nvim-autopairs").setup {}
+require("nvim-ts-autotag").setup {}
+require("mini.surround").setup {}
 
--- oil: file explorer
+--- find and replace
+vim.pack.add { "https://github.com/MagicDuck/grug-far.nvim" }
+km("n", "<leader>F", function()
+  require("grug-far").toggle_instance {
+    instanceName = "far",
+    staticTitle = "Find and Replace",
+  }
+end)
+
+--- colorizer
+vim.pack.add { "https://github.com/brenoprata10/nvim-highlight-colors" }
+o.termguicolors = true
+require("nvim-highlight-colors").setup {}
+
+-- file explorer
 vim.pack.add { "https://github.com/stevearc/oil.nvim" }
 require("oil").setup {
   columns = { "icon", "permissions", "size", "mtime" },
@@ -107,74 +299,26 @@ require("oil").setup {
 km("n", "-", "<CMD>Oil<CR>", { desc = "Open parent directory" })
 km("n", "<leader>-", "<CMD>Oil<CR>", { desc = "Open parent directory" })
 
--- picker
-vim.pack.add { "https://github.com/folke/snacks.nvim" }
-
-local snacks = require "snacks"
-
-snacks.setup {
-  input = { enabled = true },
-  picker = { enabled = true },
-}
-
-km("n", "<leader>ff", snacks.picker.files, { desc = "Find Files" })
-km("n", "<leader>fg", snacks.picker.git_files, { desc = "Git Files" })
-km("n", "<leader>fh", snacks.picker.help, { desc = "Help Pages" })
-km("n", "<leader>fb", snacks.picker.buffers, { desc = "Find Buffer" })
-km("n", "<leader>e", snacks.picker.explorer, { desc = "Buffer Diagnostics" })
-km("n", "<leader>fl", snacks.picker.grep, { desc = "Live grep" })
-km(
-  "n",
-  "<leader>fw",
-  snacks.picker.grep_word,
-  { desc = "Grep string (under cursor)" }
-)
-km("n", "<leader>fm", snacks.picker.man, { desc = "Man Pages" })
-km("n", "<leader>ft", function()
-  snacks.picker.grep {
-    search = [[\b(TODO|FIXME|HACK|NOTE|BUG)\b]],
-    live = false,
-    args = { "--pcre2", "--ignore-case" },
-    title = "Todo Finder",
-    on_show = function(picker)
-      picker.input:set ""
-    end,
-  }
-end, { desc = "Todo finder" })
-
--- treesitter syntax highlighting, comments and autopairs
+-- git integration
 vim.pack.add {
-  "https://github.com/nvim-treesitter/nvim-treesitter",
-  "https://github.com/windwp/nvim-autopairs",
+  "https://github.com/NeogitOrg/neogit",
+  "https://github.com/nvim-lua/plenary.nvim",
+  "https://github.com/nvim-mini/mini.diff",
 }
+require("mini.diff").setup()
+km("n", "<leader>dv", MiniDiff.toggle_overlay, { desc = "Diffview toggle" })
+km("n", "<leader>gg", "<cmd>Neogit<cr>", { desc = "Open Neogit UI" })
 
-require("nvim-treesitter").setup {
-  ensure_installed = {},
-  ignore_install = {},
-  sync_install = false,
-  auto_install = true,
-  indent = { enable = true },
-  highlight = {
-    enable = true,
-    disable = function(_, buf)
-      local max_filesize = 100 * 1024
-      local ok, stats = pcall(vim.loop.fs_stat, vim.api.nvim_buf_get_name(buf))
-      if ok and stats and stats.size > max_filesize then
-        vim.notify(
-          "File larger than 100KB treesitter disabled for performance",
-          vim.log.levels.WARN,
-          { title = "Treesitter" }
-        )
-        return true
-      end
-    end,
-    additional_vim_regex_highlighting = { "markdown" },
-  },
+-- db integration
+vim.pack.add {
+  "https://github.com/tpope/vim-dadbod",
+  "https://github.com/kristijanhusak/vim-dadbod-ui",
+  "https://github.com/kristijanhusak/vim-dadbod-completion",
 }
+g.db_ui_use_nerd_fonts = 1
+g.db_ui_save_location = cache_path .. "/nvim/dbui"
 
-require("nvim-autopairs").setup()
-
--- blink.cmp and LuaSnip
+-- completion and snippets
 vim.pack.add {
   "https://github.com/L3MON4D3/LuaSnip",
   "https://github.com/rafamadriz/friendly-snippets",
@@ -192,10 +336,63 @@ require("blink.cmp").setup {
   keymap = { preset = "default" },
   snippets = { preset = "luasnip" },
   completion = {
+    trigger = {
+      show_on_blocked_trigger_characters = {}, -- or remove '!' if blocked
+      show_on_x_blocked_trigger_characters = {},
+    },
     documentation = { auto_show = true },
+    menu = {
+      draw = {
+        components = {
+          -- customize the drawing of kind icons
+          kind_icon = {
+            text = function(ctx)
+              -- default kind icon
+              local icon = ctx.kind_icon
+              -- if LSP source, check for color derived from documentation
+              if ctx.item.source_name == "LSP" then
+                local color_item = require("nvim-highlight-colors").format(
+                  ctx.item.documentation,
+                  { kind = ctx.kind }
+                )
+                if color_item and color_item.abbr ~= "" then
+                  icon = color_item.abbr
+                end
+              end
+              return icon .. ctx.icon_gap
+            end,
+            highlight = function(ctx)
+              -- default highlight group
+              local highlight = "BlinkCmpKind" .. ctx.kind
+              -- if LSP source, check for color derived from documentation
+              if ctx.item.source_name == "LSP" then
+                local color_item = require("nvim-highlight-colors").format(
+                  ctx.item.documentation,
+                  { kind = ctx.kind }
+                )
+                if color_item and color_item.abbr_hl_group then
+                  highlight = color_item.abbr_hl_group
+                end
+              end
+              return highlight
+            end,
+          },
+        },
+      },
+    },
   },
   sources = {
     default = { "lsp", "path", "snippets", "buffer" },
+    per_filetype = {
+      sql = { "snippets", "dadbod", "buffer" },
+      opencode_ask = { "lsp", "buffer" },
+    },
+    providers = {
+      dadbod = {
+        name = "Dadbod",
+        module = "vim_dadbod_completion.blink",
+      },
+    },
   },
   fuzzy = { implementation = "prefer_rust_with_warning" },
 }
@@ -226,12 +423,7 @@ vim.api.nvim_create_autocmd("LspAttach", {
   callback = function(event)
     local map = function(keys, func, desc, mode)
       mode = mode or "n"
-      vim.keymap.set(
-        mode,
-        keys,
-        func,
-        { buffer = event.buf, desc = "LSP: " .. desc }
-      )
+      km(mode, keys, func, { buffer = event.buf, desc = "LSP: " .. desc })
     end
 
     -- pickers
@@ -312,22 +504,94 @@ vim.api.nvim_create_autocmd("LspAttach", {
   end,
 })
 
+---@type table<number, {token:lsp.ProgressToken, msg:string, done:boolean}[]>
+local progress = vim.defaulttable()
+vim.api.nvim_create_autocmd("LspProgress", {
+  ---@param ev {data: {client_id: integer, params: lsp.ProgressParams}}
+  callback = function(ev)
+    local client = vim.lsp.get_client_by_id(ev.data.client_id)
+    local value = ev.data.params.value --[[@as {percentage?: number, title?: string, message?: string, kind: "begin" | "report" | "end"}]]
+    if not client or type(value) ~= "table" then
+      return
+    end
+    local p = progress[client.id]
+
+    for i = 1, #p + 1 do
+      if i == #p + 1 or p[i].token == ev.data.params.token then
+        p[i] = {
+          token = ev.data.params.token,
+          msg = ("[%3d%%] %s%s"):format(
+            value.kind == "end" and 100 or value.percentage or 100,
+            value.title or "",
+            value.message and (" **%s**"):format(value.message) or ""
+          ),
+          done = value.kind == "end",
+        }
+        break
+      end
+    end
+
+    local msg = {} ---@type string[]
+    progress[client.id] = vim.tbl_filter(function(v)
+      return table.insert(msg, v.msg) or not v.done
+    end, p)
+
+    local spinner =
+      { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" }
+    vim.notify(table.concat(msg, "\n"), "info", {
+      id = "lsp_progress",
+      title = client.name,
+      opts = function(notif)
+        notif.icon = #progress[client.id] == 0 and " "
+          or spinner[math.floor(vim.uv.hrtime() / (1e6 * 80)) % #spinner + 1]
+      end,
+    })
+  end,
+})
+
 local capabilities = require("blink.cmp").get_lsp_capabilities()
 
 require("mason").setup()
 
 require("mason-tool-installer").setup {
   ensure_installed = {
-    "clangd",
-    "cmakelang",
-
-    "rust_analyzer",
-    "taplo",
-
     "lua_ls",
     "stylua",
 
+    "clangd",
+    "neocmakelsp",
+    "cmakelang",
+    "glsl_analyzer",
+
+    "pyright",
+    "debugpy",
+    "ruff",
+    "taplo",
+
+    "ts_ls",
     "prettier",
+    "biome",
+    "oxfmt",
+    "eslint_d",
+    "oxlint",
+    "tailwindcss",
+    "emmet_language_server",
+    "cssls",
+    "astro",
+
+    "gopls",
+    "goimports",
+    "golangci-lint",
+    "delve",
+
+    "rust_analyzer",
+
+    "dockerls",
+
+    "sqlfmt",
+    "sqlfluff",
+
+    "tex-fmt",
   },
 }
 
@@ -341,21 +605,41 @@ require("mason-lspconfig").setup {
   },
 }
 
--- conform: formatting
+-- formatting
 vim.pack.add { "https://github.com/stevearc/conform.nvim" }
 require("conform").setup {
   formatters_by_ft = {
+    javascript = { "biome", "oxfmt", "prettier", stop_after_first = true },
+    typescript = { "biome", "oxfmt", "prettier", stop_after_first = true },
+    javascriptreact = { "biome", "oxfmt", "prettier", stop_after_first = true },
+    typescriptreact = { "biome", "oxfmt", "prettier", stop_after_first = true },
+    css = { "prettier" },
+    html = { "prettier" },
+    astro = { "prettier" },
     json = { "jq" },
+    yaml = { "prettier" },
+    vimwiki = { "prettier" },
     lua = { "stylua" },
     c = { "clang_format" },
     cpp = { "clang_format" },
     cmake = { "cmake_format" },
+    tex = { "tex-fmt" },
+    go = { "gofmt", "goimports" },
     rust = { "rustfmt", lsp_format = "fallback" },
+    python = { "ruff_fix", "ruff_format" },
+    sql = { "sqlfmt" },
     toml = { "taplo" },
-    vimwiki = { "prettier" },
   },
   default_format_opts = {
     lsp_format = "fallback",
+  },
+  formatters = {
+    biome = {
+      require_cwd = true,
+    },
+    oxfmt = {
+      require_cwd = true,
+    },
   },
   format_on_save = {
     lsp_fallback = true,
@@ -364,28 +648,273 @@ require("conform").setup {
   },
 }
 
--- custom functions
-local function clean_unused_pack()
-  local unused_plugins = {}
+-- linting
+vim.pack.add { "https://github.com/mfussenegger/nvim-lint" }
+local lint = require "lint"
 
-  for _, plugin in ipairs(vim.pack.get()) do
-    if not plugin.active then
-      table.insert(unused_plugins, plugin.spec.name)
+lint.linters_by_ft = {
+  c = { "clangtidy" },
+  cpp = { "clangtidy" },
+  go = { "golangcilint" },
+  rust = { "clippy" },
+  python = { "ruff" },
+  sql = { "sqlfluff" },
+}
+
+local js_fts = {
+  javascript = true,
+  javascriptreact = true,
+  typescript = true,
+  typescriptreact = true,
+}
+
+local js_markers = {
+  { "biomejs", { "biome.json", "biome.jsonc" } },
+  { "oxlint", { ".oxlintrc.json", "oxlint.json" } },
+  {
+    "eslint_d",
+    {
+      "eslint.config.js",
+      "eslint.config.mjs",
+      "eslint.config.cjs",
+      "eslint.config.ts",
+      "eslint.config.mts",
+      "eslint.config.cts",
+      ".eslintrc",
+      ".eslintrc.js",
+      ".eslintrc.cjs",
+      ".eslintrc.json",
+      ".eslintrc.yaml",
+      ".eslintrc.yml",
+    },
+  },
+}
+
+local function resolve_linters(bufnr)
+  local ft = vim.bo[bufnr].filetype
+  if not js_fts[ft] then
+    return lint.linters_by_ft[ft]
+  end
+
+  local name = vim.api.nvim_buf_get_name(bufnr)
+  local start = name ~= "" and vim.fs.dirname(name) or vim.uv.cwd()
+  for dir in vim.fs.parents(start .. "/x") do
+    for _, m in ipairs(js_markers) do
+      for _, file in ipairs(m[2]) do
+        if vim.uv.fs_stat(dir .. "/" .. file) then
+          return { m[1] }
+        end
+      end
     end
   end
-
-  if #unused_plugins == 0 then
-    print "No unused plugins."
-    return
-  end
-
-  print "Unused plugins:"
-  print(table.concat(unused_plugins, "\n"))
-
-  if vim.fn.confirm("Remove unused plugins?", "&Yes\n&No", 2) == 1 then
-    vim.pack.del(unused_plugins)
-  end
+  return {}
 end
 
-km("n", "<leader>pc", clean_unused_pack)
-km("n", "<leader>pu", vim.pack.update)
+vim.api.nvim_create_autocmd({ "BufEnter", "BufWritePost", "InsertLeave" }, {
+  group = vim.api.nvim_create_augroup("lint", { clear = true }),
+  callback = function(args)
+    local linters = resolve_linters(args.buf)
+    if not linters or #linters == 0 then
+      return
+    end
+    lint.try_lint(linters)
+  end,
+})
+
+-- debugger
+vim.pack.add {
+  "https://github.com/mfussenegger/nvim-dap",
+  {
+    src = "https://github.com/igorlfs/nvim-dap-view",
+    version = vim.version.range "1.*",
+  },
+  "https://codeberg.org/Jorenar/nvim-dap-disasm",
+  "https://github.com/mfussenegger/nvim-dap-python",
+  "https://github.com/leoluz/nvim-dap-go",
+}
+
+require("dap-go").setup {
+  dap_configurations = {
+    {
+      type = "go",
+      name = "Attach remote",
+      mode = "remote",
+      request = "attach",
+    },
+  },
+  delve = {
+    path = data_path .. "/nvim/mason/bin/dlv",
+  },
+}
+
+local dap_python = require "dap-python"
+dap_python.setup(data_path .. "/nvim/mason/packages/debugpy/venv/bin/python")
+dap_python.test_runner = "pytest"
+
+local dap = require "dap"
+
+dap.adapters.gdb = {
+  type = "executable",
+  command = "gdb",
+  args = { "--interpreter=dap", "--eval-command", "set print pretty on" },
+}
+
+dap.configurations.c = {
+  {
+    name = "Launch",
+    type = "gdb",
+    request = "launch",
+    program = function()
+      return vim.fn.input("Path to exe: ", vim.fn.getcwd() .. "/", "file")
+    end,
+    args = {}, -- provide arguments if needed
+    cwd = "${workspaceFolder}",
+    stopAtBeginningOfMainSubprogram = false,
+  },
+  {
+    name = "Select and attach to process",
+    type = "gdb",
+    request = "attach",
+    program = function()
+      return vim.fn.input("Path to exe: ", vim.fn.getcwd() .. "/", "file")
+    end,
+    pid = function()
+      local name = vim.fn.input "Executable name (filter): "
+      return require("dap.utils").pick_process { filter = name }
+    end,
+    cwd = "${workspaceFolder}",
+  },
+  {
+    name = "Attach to gdbserver :1234",
+    type = "gdb",
+    request = "attach",
+    target = "localhost:1234",
+    program = function()
+      return vim.fn.input("Path to exe: ", vim.fn.getcwd() .. "/", "file")
+    end,
+    cwd = "${workspaceFolder}",
+  },
+}
+
+dap.configurations.cpp = dap.configurations.c
+dap.configurations.rust = dap.configurations.c
+
+require("dap-view").setup {
+  winbar = {
+    sections = {
+      "console",
+      "watches",
+      "scopes",
+      "exceptions",
+      "breakpoints",
+      "threads",
+      "repl",
+      "disassembly",
+    },
+    controls = {
+      enabled = true,
+    },
+  },
+  windows = {
+    size = 0.5,
+    position = "right",
+    terminal = {
+      size = 0.5,
+      position = "left",
+      -- List of debug adapters for which the terminal should be ALWAYS hidden
+      -- Can also be set to "true" to never show the terminal
+      hide = {},
+    },
+  },
+  hover = {
+    border = "rounded",
+  },
+  -- TODO: Not working need to check
+  virtual_text = {
+    enabled = true,
+  },
+  auto_toggle = true,
+}
+
+require("dap-disasm").setup {
+  dapview_register = true, -- Crucial: Tells the plugin to register with nvim-dap-view
+  dapview = {
+    keymap = "D", -- Shortcut to switch to this view in the winbar
+    label = "Disassembly",
+    short_label = "   [D]",
+  },
+  ins_before_memref = 16, -- Instructions to show before current PC
+  ins_after_memref = 16, -- Instructions to show after current PC
+}
+
+km("n", "<leader>sb", [[:DapToggleBreakpoint<CR>]])
+km("n", "<leader>dc", [[:DapContinue<CR>]])
+km("n", "<leader>dn", [[:DapNew<CR>]])
+km("n", "<leader>dd", [[:DapViewToggle<CR>]])
+km("n", "<leader>dh", [[:DapViewHover<CR>]])
+
+-- ai tools
+
+vim.pack.add {
+  "https://github.com/github/copilot.vim",
+  "https://github.com/nickjvandyke/opencode.nvim",
+}
+
+km("i", "<C-J>", 'copilot#Accept("\\<CR>")', {
+  expr = true,
+  replace_keycodes = false,
+})
+vim.g.copilot_filetypes = { ["*"] = false }
+
+local opencode_cmd = "opencode"
+local snacks_terminal_opts = {
+  win = {
+    position = "right",
+    enter = false,
+  },
+}
+vim.g.opencode_opts = {
+  server = {
+    start = function()
+      require("snacks.terminal").open(opencode_cmd, snacks_terminal_opts)
+    end,
+  },
+}
+
+-- Recommended/example keymaps
+km({ "n", "x" }, "<C-a>", function()
+  require("opencode").ask "@this: "
+end, { desc = "Ask OpenCode…" })
+km({ "n", "x" }, "<C-x>", function()
+  require("opencode").select()
+end, { desc = "Select OpenCode…" })
+km({ "n", "x" }, "go", function()
+  return require("opencode").operator "@this"
+end, { desc = "Send range to OpenCode", expr = true })
+km({ "n" }, "goo", function()
+  return require("opencode").operator "@this" .. "_"
+end, { desc = "Send line to OpenCode", expr = true })
+km({ "n", "t" }, "<C-.>", function()
+  require("snacks.terminal").toggle(opencode_cmd, snacks_terminal_opts)
+end, { desc = "Toggle OpenCode" })
+
+vim.api.nvim_create_autocmd("User", {
+  pattern = { "OpencodeEvent:session.execution.started" },
+  callback = function()
+    local win = require("snacks.terminal").get(opencode_cmd, { create = false })
+    if win then
+      win:show()
+    end
+  end,
+})
+
+-- language specific tools
+vim.pack.add {
+  "https://github.com/nvim-flutter/flutter-tools.nvim",
+}
+
+require("flutter-tools").setup {
+  lsp = {
+    capabilities = capabilities,
+  },
+}

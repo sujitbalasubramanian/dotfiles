@@ -1,6 +1,6 @@
 [Default Applications]
 text/x-shellscript=nvim.desktop;
-x-scheme-handler/mailto=chromium.desktop
+x-scheme-handler/mailto=google-chrome.desktop
 text/plain=nvim.desktop;
 application/postscript=org.kde.okular.desktop;
 application/pdf=org.kde.okular.desktop
@@ -9,5 +9,6 @@ image/jpeg=swayimg.desktop;
 image/gif=swayimg.desktop;
 video/x-matroska=mpv.desktop
 video/mp4=mpv.desktop
-inode/directory=yazi.desktop
 x-scheme-handler/bruno=bruno.desktop
+text/csv=onlyoffice-desktopeditors.desktop
+application/csv=onlyoffice-desktopeditors.desktop
