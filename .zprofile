@@ -13,10 +13,8 @@ export CARGO_HOME=$XDG_DATA_HOME/cargo
 export RUSTUP_HOME=$XDG_DATA_HOME/rustup
 export ANDROID_HOME=$XDG_DATA_HOME/Android/Sdk
 export ANDROID_SDK_ROOT=$XDG_DATA_HOME/Android/Sdk
-export PYENV_ROOT=$XDG_DATA_HOME/pyenv
-export NVM_DIR=$XDG_DATA_HOME/nvm
-export VCPKG_ROOT=$XDG_DATA_HOME/vcpkg
 export FVM_CACHE_PATH=$XDG_DATA_HOME/fvm
+export PNPM_HOME=$XDG_DATA_HOME/pnpm
 
 # executables
 export PATH=$XDG_DATA_HOME/npm/bin:$PATH
@@ -27,8 +25,9 @@ export PATH=$ANDROID_HOME/tools/bin:$PATH
 export PATH=$ANDROID_HOME/platforms:$PATH
 export PATH=$ANDROID_HOME/platform-tools:$PATH
 export PATH=$ANDROID_HOME/emulator:$PATH
-export PATH=$PYENV_ROOT/bin:$PATH
 export PATH=$FVM_CACHE_PATH/default/bin:$PATH
+export PATH=$PNPM_HOME/bin:$PATH
+export PATH="/opt/ti/ccs2101/ccs/theia:$PATH"
 export PATH=$XDG_CONFIG_HOME/shell/scripts:$PATH
 
 # programs

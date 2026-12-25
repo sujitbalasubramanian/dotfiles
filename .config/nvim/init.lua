@@ -178,7 +178,13 @@ vim.api.nvim_create_autocmd("FileType", {
 })
 
 -- snacks - Qol tools
-vim.pack.add { "https://github.com/folke/snacks.nvim" }
+vim.pack.add {
+  "https://github.com/nvim-lua/plenary.nvim",
+  "https://github.com/folke/todo-comments.nvim",
+  "https://github.com/folke/snacks.nvim",
+}
+
+require("todo-comments").setup {}
 
 local snacks = require "snacks"
 
@@ -224,23 +230,14 @@ snacks.setup {
   },
 }
 
-local function find_todo()
-  snacks.picker.grep {
-    search = [[\b(TODO|FIXME|HACK|NOTE|BUG)\b]],
-    live = false,
-    args = { "--pcre2", "--ignore-case" },
-    title = "Todo Finder",
-    on_show = function(picker)
-      picker.input:set ""
-    end,
-  }
-end
-
 km("n", "<leader>ff", snacks.picker.files, { desc = "Find Files" })
 km("n", "<leader>fb", snacks.picker.buffers, { desc = "Find Buffer" })
 km("n", "<leader>fg", snacks.picker.git_files, { desc = "Git Files" })
-km("n", "<leader>fl", snacks.picker.grep_word, { desc = "Grep word" })
-km("n", "<leader>ft", find_todo, { desc = "Todo finder" })
+km("n", "<leader>fl", snacks.picker.grep, { desc = "Grep word" })
+km({ "n", "x" }, "<leader>fw", snacks.picker.grep_word, { desc = "Grep word" })
+km("n", "<leader>ft", function()
+  snacks.picker.todo_comments { keywords = { "TODO", "FIX", "FIXME", "HACK" } }
+end, { desc = "Todo/Fix/Hack" })
 km(
   { "n", "t" },
   "<leader>tt",
@@ -295,14 +292,56 @@ require("oil").setup {
   constrain_cursor = "editable",
   watch_for_changes = false,
   default_file_explorer = false,
+  keymaps = {
+    ["<C-d>"] = {
+      desc = "Drag file(s) with dragon",
+      mode = { "n", "v" },
+      callback = function()
+        local oil = require "oil"
+        local dir = oil.get_current_dir()
+        if not dir then
+          return
+        end
+
+        local start_line = vim.fn.line "."
+        local end_line = start_line
+        local mode = vim.fn.mode()
+        if mode == "v" or mode == "V" then
+          start_line = vim.fn.line "v"
+          if start_line > end_line then
+            start_line, end_line = end_line, start_line
+          end
+          vim.api.nvim_feedkeys(
+            vim.api.nvim_replace_termcodes("<Esc>", true, false, true),
+            "n",
+            false
+          )
+        end
+
+        local paths = {}
+        for lnum = start_line, end_line do
+          local entry = oil.get_entry_on_line(0, lnum)
+          if entry then
+            table.insert(paths, dir .. entry.name)
+          end
+        end
+
+        if #paths > 0 then
+          local cmd = { "dragon-drop", "--and-exit" }
+          vim.list_extend(cmd, paths)
+          vim.fn.jobstart(cmd, { detach = true })
+        end
+      end,
+    },
+  },
 }
+
 km("n", "-", "<CMD>Oil<CR>", { desc = "Open parent directory" })
 km("n", "<leader>-", "<CMD>Oil<CR>", { desc = "Open parent directory" })
 
 -- git integration
 vim.pack.add {
   "https://github.com/NeogitOrg/neogit",
-  "https://github.com/nvim-lua/plenary.nvim",
   "https://github.com/nvim-mini/mini.diff",
 }
 require("mini.diff").setup()
@@ -563,7 +602,7 @@ require("mason-tool-installer").setup {
     "cmakelang",
     "glsl_analyzer",
 
-    "pyright",
+    "pyrefly",
     "debugpy",
     "ruff",
     "taplo",

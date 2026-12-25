@@ -23,10 +23,12 @@ output HDMI-A-1 resolution 1920x1080 position 0,0
 output e-DP resolution 1920x1080 position 1920,0
 
 ### Idle configuration
-exec swayidle -w \
-         timeout 300 swaylock \
-         timeout 600 'swaymsg "output * power off"' resume 'swaymsg "output * power on"' \
-         before-sleep swaylock
+exec_always pkill -x swayidle; swayidle -w \
+    timeout 300 'swaylock -f' \
+    timeout 600 'swaymsg "output * power off"' \
+    resume 'swaymsg "output * power on"' \
+    timeout 900 'systemctl suspend' \
+    before-sleep 'swaylock -f'
 
 ### Input configuration
 input type:touchpad {
@@ -138,8 +140,8 @@ bindsym --locked XF86AudioMute exec wpctl set-mute @DEFAULT_SINK@ toggle
 bindsym --locked XF86AudioLowerVolume exec wpctl set-volume @DEFAULT_SINK@ 5%-
 bindsym --locked XF86AudioRaiseVolume exec wpctl set-volume @DEFAULT_SINK@ 5%+
 bindsym --locked XF86AudioMicMute exec wpctl set-mute @DFAULT_SOURCE@ toggle
-bindsym --locked XF86MonBrightnessDown exec brightness -s -5
-bindsym --locked XF86MonBrightnessUp exec brightness -s +5
+bindsym --locked XF86MonBrightnessDown exec brightnessctl set 5%-
+bindsym --locked XF86MonBrightnessUp exec brightnessctl set 5%+
 
 mode "quicklanch" {
     bindsym b exec "$BROWSER & swaymsg mode default"
@@ -147,7 +149,7 @@ mode "quicklanch" {
     bindsym s exec "obs & swaymsg mode default"
     bindsym g exec "gimp & swaymsg mode default"
     bindsym v exec "$TERMINAL -e wiremix & swaymsg mode default"
-    bindsym n exec "$TERMINAL -e $EDITOR $HOME/Dropbox/Notes/index.md  & swaymsg mode default"
+    bindsym n exec "$TERMINAL -e zsh -ic '$EDITOR $HOME/Dropbox/Notes/index.md' & swaymsg mode default"
     bindsym Escape mode "default"
 }
 bindsym $alt+o mode "quicklanch"

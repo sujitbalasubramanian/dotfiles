@@ -73,5 +73,3 @@ alias ls='ls --color=auto' \
 
 # completion and activation
 command -v fzf &> /dev/null && source /usr/share/fzf/completion.zsh && source /usr/share/fzf/key-bindings.zsh || echo "fzf not found"
-command -v pyenv &> /dev/null && eval "$(pyenv init -)" || echo "pyenv not found"
-[[ -f /usr/share/nvm/init-nvm.sh ]] && source /usr/share/nvm/init-nvm.sh || echo "nvm not found"
